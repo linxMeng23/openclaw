@@ -68,6 +68,80 @@ describe("chunkDiscordText", () => {
     expect(crlfChunks.every((chunk) => !/^[\r\n]/u.test(chunk))).toBe(true);
   });
 
+  it("moves a short usage footer whole to the next message instead of splitting it", () => {
+    const prose = "x".repeat(1985);
+    const footer = "-# gpt-6.2-sol (high) · 37k in + 812 out";
+    const chunks = split(`${prose}\n${footer}`, { maxChars: 2000, maxLines: 100 });
+    expect(chunks).toEqual([prose, footer]);
+  });
+
+  it("moves a fitting inline-code line whole to the next message", () => {
+    const prose = "x".repeat(45);
+    const line = "`alpha beta` gamma delta";
+    const chunks = split(`${prose}\n${line}`, { maxChars: 60, maxLines: 50 });
+    expect(chunks).toEqual([prose, line]);
+  });
+
+  it("moves a fitting fenced code line whole to the next message", () => {
+    const body = "a".repeat(45);
+    const chunks = split(`\`\`\`ts\n${body}\nconst answer = 42;\n\`\`\``, {
+      maxChars: 60,
+      maxLines: 50,
+    });
+    expect(chunks).toEqual([`\`\`\`ts\n${body}\n\`\`\``, "```ts\nconst answer = 42;\n```"]);
+    for (const chunk of chunks) {
+      expect(hasBalancedFences(chunk)).toBe(true);
+    }
+  });
+
+  it("does not emit an empty fenced chunk when a blank code line sits at the boundary", () => {
+    for (const text of [
+      `\`\`\`ts\n${"a".repeat(50)}\n\n${"b".repeat(50)}\n\`\`\``,
+      `\`\`\`ts\n\n${"a".repeat(50)}\n\`\`\``,
+    ]) {
+      const chunks = split(text, { maxChars: 60, maxLines: 50 });
+      expect(chunks).not.toContain("```ts\n```");
+      for (const chunk of chunks) {
+        expect(hasBalancedFences(chunk)).toBe(true);
+        expect(chunk.replace(/```(?:ts)?/g, "").trim()).not.toBe("");
+      }
+    }
+  });
+
+  it("keeps an exact-fit line whole when an inline span started on the previous line", () => {
+    const line = `${"a".repeat(58)}\``;
+    const chunks = split(`\`start\n${line}\n${"tail ".repeat(10)}`, {
+      maxChars: 60,
+      maxLines: 50,
+    });
+    expect(chunks[1]).toBe(`\`${"a".repeat(58)}\``);
+  });
+
+  it("does not move a fenced line whole when reopening the fence would overflow", () => {
+    const chunks = split(`\`\`\`ts\n${"a".repeat(45)}\n${"b".repeat(55)}\n\`\`\``, {
+      maxChars: 60,
+      maxLines: 50,
+    });
+    expect(chunks[0]).toContain("bbbb");
+    for (const chunk of chunks) {
+      expect(hasBalancedFences(chunk)).toBe(true);
+    }
+  });
+
+  it("moves a line that exactly fills a message whole to the next message", () => {
+    const prose = "x".repeat(10);
+    const line = "f".repeat(60);
+    expect(split(`${prose}\n${line}`, { maxChars: 60, maxLines: 50 })).toEqual([prose, line]);
+  });
+
+  it("still fills the current message when the next line is longer than a whole message", () => {
+    const prose = "x".repeat(40);
+    const longLine = "b".repeat(100);
+    const chunks = split(`${prose}\n${longLine}`, { maxChars: 60, maxLines: 50 });
+    expect(chunks[0]).toHaveLength(60);
+    expect(chunks.join("")).toBe(`${prose}\n${longLine}`);
+  });
+
   it("keeps closed fenced code blocks balanced across chunks", () => {
     const body = Array.from({ length: 30 }, (_, i) => `console.log(${i});`).join("\n");
     const text = `Here is code:\n\n\`\`\`js\n${body}\n\`\`\`\n\nDone.`;

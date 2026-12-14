@@ -132,20 +132,51 @@ function chunkDiscordText(text: string, opts: ChunkDiscordTextOpts = {}): string
     const fence = candidateFence?.reopenLine ? candidateFence : null;
     const charLimit = maxChars - (fence ? fence.closeLine.length + 1 : 0);
     const lineLimit = Math.max(1, maxLines - (fence ? 1 : 0));
-    const content = current ? raw(current) : (ranges.fenceAt(consumed)?.reopenLine ?? "");
-    const segmentLimit =
+    const limitFor = () => {
+      const content = current ? raw(current) : (ranges.fenceAt(consumed)?.reopenLine ?? "");
+      return Math.max(
+        1,
+        charLimit -
+          Math.max(
+            content ? content.length + 1 : 0,
+            fence?.reopenLine ? fence.reopenLine.length + 1 : 0,
+          ),
+      );
+    };
+    let segmentLimit =
       openFence?.reopenLine &&
       openFence.closeStart === lineStart &&
       fits({ start: lineStart, end: lineStart + line.length })
         ? maxChars
-        : Math.max(
-            1,
-            charLimit -
-              Math.max(
-                content ? content.length + 1 : 0,
-                fence?.reopenLine ? fence.reopenLine.length + 1 : 0,
-              ),
-          );
+        : limitFor();
+    const hasSubstance = (frame: DiscordFrame) =>
+      text
+        .slice(frame.start, frame.end)
+        .split("\n")
+        .some((sourceLine) => sourceLine.trim() && !FENCE_RE.test(sourceLine));
+    while (
+      current &&
+      line.trim() &&
+      segmentLimit < line.length &&
+      hasSubstance(current) &&
+      fits({ start: lineStart, end: lineStart + line.length })
+    ) {
+      const before = current;
+      current = flush(current);
+      if (current && current.start === before.start && current.end === before.end) {
+        break;
+      }
+      segmentLimit = limitFor();
+    }
+    if (
+      !current &&
+      ranges.joins(consumed, lineStart) &&
+      fits({ start: lineStart, end: lineStart + line.length }) &&
+      !fits({ start: consumed, end: lineStart + line.length })
+    ) {
+      consumed = lineStart;
+      segmentLimit = limitFor();
+    }
     let segmentStart = lineStart;
     for (const segment of chunkTextForOutbound(line, segmentLimit, {
       preserveWhitespace: Boolean(openFence),
